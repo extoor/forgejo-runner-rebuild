@@ -1,0 +1,146 @@
+# Both images, rebuilt from the upstream releases of upstream.env, linux/amd64 + linux/arm64, in GHCR:
+# ghcr.io/<owner>/<repo>/runner and ghcr.io/<owner>/<repo>/dind
+#
+# Every run first calls test.yml (amd64 build of both, trivy gate on HIGH / CRITICAL, runtime tests).
+# - pull requests: test only. A Dependabot pull request that is not a major update is merged once the test is green,
+#   then this workflow is started on main (a merge made with the workflow token starts no workflow by itself).
+# - main (push or workflow_dispatch): publishes sha-… and latest of each image, and its release tag
+#   <version>-sec[-r<n>] (image tag, and git tag <image>-<release tag>) when that git tag does not exist yet.
+# - weekly: rebuilds main (current base images and Alpine packages) as latest and weekly-<date>; release tags stay.
+name: image
+
+on:
+  push:
+    branches: [main]
+    # build inputs only: a docs-only push builds nothing
+    paths: [runner/**, dind/**, upstream.env, build-args.sh, .github/workflows/image.yml, .github/workflows/test.yml]
+  pull_request:
+  schedule:
+    - cron: '41 5 * * 1'   # Mondays 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  automerge:
+    needs: test
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write        # merge the pull request
+      pull-requests: write
+      actions: write         # start this workflow on main
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Major update — left for a person
+        if: steps.meta.outputs.update-type == 'version-update:semver-major'
+        run: echo "::notice title=major update::${{ steps.meta.outputs.dependency-names }} is a major update, merge it by hand after reading the release notes"
+      - name: Merge and publish
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr merge --squash --delete-branch "$PR_URL"
+          gh workflow run image.yml --repo "$REPO" --ref main
+
+  publish:
+    name: publish ${{ matrix.image }}
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write        # push the release git tag
+      packages: write        # push to GHCR with the workflow's own token
+      id-token: write        # build provenance attestation
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: runner
+            title: forgejo-runner
+            licenses: GPL-3.0-or-later
+            description: Forgejo Runner rebuilt without known HIGH / CRITICAL vulnerabilities
+          - image: dind
+            title: docker-dind
+            licenses: Apache-2.0
+            description: Docker-in-Docker for Forgejo Runner without known HIGH / CRITICAL vulnerabilities, with QEMU binfmt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0     # tags: is the release tag new?
+      - name: Build arguments, version and release tag
+        id: release
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          { echo 'args<<EOF_ARGS'; ./build-args.sh "$IMAGE" args; echo 'EOF_ARGS'; } >> "$GITHUB_OUTPUT"
+          version=$(./build-args.sh "$IMAGE" version)
+          tag=$(./build-args.sh "$IMAGE" tag)
+          create=false
+          git rev-parse -q --verify "refs/tags/$IMAGE-$tag" >/dev/null || create=true
+          weekly=''
+          [ "$GITHUB_EVENT_NAME" != schedule ] || weekly="weekly-$(date -u +%Y%m%d)"
+          echo "$IMAGE $version, release tag $tag, new: $create, weekly: ${weekly:-no}"
+          { echo "version=$version"; echo "tag=$tag"; echo "create=$create"; echo "weekly=$weekly"; } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.image }}
+          tags: |
+            type=raw,value=${{ steps.release.outputs.tag }},enable=${{ steps.release.outputs.create == 'true' }}
+            type=raw,value=${{ steps.release.outputs.weekly }},enable=${{ steps.release.outputs.weekly != '' }}
+            type=sha
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=${{ matrix.title }}
+            org.opencontainers.image.description=${{ matrix.description }} (${{ steps.release.outputs.version }})
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.licenses=${{ matrix.licenses }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.image }}
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: true
+          build-args: ${{ steps.release.outputs.args }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}/${{ matrix.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Release git tag
+        if: steps.release.outputs.create == 'true'
+        env:
+          TAG: ${{ matrix.image }}-${{ steps.release.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"

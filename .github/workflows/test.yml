@@ -1,0 +1,118 @@
+# Reusable test of both images (called by image.yml): build each for linux/amd64 into the runner's Docker with the
+# build arguments of upstream.env, scan it with trivy (any HIGH or CRITICAL finding fails), then run it the way the
+# Forgejo Runner stack does:
+#   - runner: not root, read-only, no capabilities; prints its version;
+#   - dind: privileged, socket only (no TCP), registers the QEMU emulators (F flag), runs an arm64 container through
+#     emulation, and the prune loop (non-root, read-only, in the socket's group) prunes it.
+# Nothing is pushed here.
+name: test
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [runner, dind]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build arguments (upstream.env)
+        id: args
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          { echo 'args<<EOF_ARGS'; ./build-args.sh "$IMAGE" args; echo 'EOF_ARGS'; } >> "$GITHUB_OUTPUT"
+          echo "version=$(./build-args.sh "$IMAGE" version)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Test build (linux/amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.image }}
+          platforms: linux/amd64
+          pull: true
+          load: true
+          build-args: ${{ steps.args.outputs.args }}
+          tags: ${{ matrix.image }}:scan
+      - name: trivy (HIGH, CRITICAL, fixed or not)
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            aquasec/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969 \
+            image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret --no-progress "$IMAGE:scan"
+
+      - name: runner — not root, read-only, prints its version
+        if: matrix.image == 'runner'
+        env:
+          VERSION: ${{ steps.args.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect -f '{{.Config.User}}' runner:scan)" = 1000:1000
+          out=$(docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --init \
+            runner:scan forgejo-runner --version)
+          echo "$out"
+          grep -qF "v$VERSION" <<<"$out"
+          # the registration runs through the shell with the token in the environment (turingpi role)
+          docker run --rm --read-only --cap-drop ALL --entrypoint /bin/sh runner:scan -c 'forgejo-runner register --help >/dev/null'
+
+      - name: dind — socket only, QEMU registered, arm64 container, prune loop
+        if: matrix.image == 'dind'
+        run: |
+          set -euo pipefail
+          docker volume create dind-sock >/dev/null
+          docker run -d --name dind --privileged -e DOCKER_TLS_CERTDIR= \
+            -v dind-sock:/run/dind -v dind-data:/var/lib/docker \
+            dind:scan dockerd --host=unix:///run/dind/docker.sock --group=1000
+          ok=''
+          for _ in $(seq 1 60); do
+            if docker exec dind docker --host=unix:///run/dind/docker.sock version --format '{{.Server.Version}}' 2>/dev/null; then
+              ok=1; break
+            fi
+            sleep 2
+          done
+          docker logs dind 2>&1 | tail -n 30
+          test -n "$ok"
+          docker logs dind 2>&1 | grep -F 'binfmt: qemu-aarch64'
+          grep -E '^(enabled|interpreter|flags)' /proc/sys/fs/binfmt_misc/qemu-aarch64
+          grep -q '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-aarch64
+          # nothing listens on TCP
+          # 2375 = 0x0947, 2376 = 0x0948, state 0A = LISTEN, in dind's own network namespace
+          if docker exec dind sh -c 'cat /proc/net/tcp /proc/net/tcp6' | grep -iE ':094[78] [0-9a-f:]+ 0A'; then
+            echo "dind listens on TCP"; exit 1
+          fi
+          # an arm64 container through the emulator, inside dind
+          arch=$(docker exec dind docker --host=unix:///run/dind/docker.sock run --rm --platform linux/arm64 \
+            docker.io/library/alpine:3.25 uname -m)
+          echo "arm64 container: $arch"
+          test "$arch" = aarch64
+          # the prune loop as it runs in the stack: non-root in the socket's group, read-only, no capabilities
+          docker run -d --name prune --init --user 1000:1000 --read-only --tmpfs /tmp:size=16m \
+            --cap-drop ALL --security-opt no-new-privileges -v dind-sock:/run/dind \
+            -e DOCKER_HOST=unix:///run/dind/docker.sock -e PRUNE_ON_START=yes -e PRUNE_UNTIL=0s \
+            --entrypoint prune-loop.sh dind:scan
+          done=''
+          for _ in $(seq 1 30); do
+            # no grep -q after a pipe: with pipefail its early exit fails the pipe
+            if docker logs prune 2>&1 | grep 'next run in' >/dev/null; then done=1; break; fi
+            sleep 2
+          done
+          docker logs prune 2>&1
+          test -n "$done"
+          docker logs prune 2>&1 | grep 'prune: done' >/dev/null
+          left=$(docker exec dind docker --host=unix:///run/dind/docker.sock image ls -q | wc -l)
+          echo "images left in dind: $left"
+          test "$left" = 0
+          docker stop -t 5 prune >/dev/null
+          docker logs prune 2>&1 | tail -n 1 | grep -q stopping
+          docker rm -f prune dind >/dev/null

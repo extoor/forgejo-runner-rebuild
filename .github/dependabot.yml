@@ -1,0 +1,12 @@
+# Go and Alpine base images (FROM of runner/ and dind/) and the GitHub Actions; new upstream releases:
+# .github/workflows/upstream.yml
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories: [/runner, /dind]
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
