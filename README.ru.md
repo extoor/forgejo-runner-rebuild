@@ -85,7 +85,8 @@ binfmt_misc — одна таблица на всё ядро: записи (фл
 ## Отличия от upstream
 
 - **runner** (upstream: `runner/upstream.Dockerfile`): собран свежим Go, статически, с Go-модулями из
-  `RUNNER_GO_UPDATES`; нет git, bash, dumb-init (раннер для заданий в контейнерах; используйте `init: true`).
+  `RUNNER_GO_UPDATES`; есть git (им раннер клонирует actions из `uses:`), нет bash, dumb-init (раннер для заданий в контейнерах;
+  используйте `init: true`).
 - **dind** (upstream: `dind/upstream/Dockerfile.{cli,dind}`): runc (статический, без libpathrs) и
   containerd-shim-runc-v2 пересобраны свежим Go с `DIND_GO_UPDATES`; нет buildx, compose, ctr, openssl, git,
   openssh-client, uidmap (нет TLS-порта, нет rootless); добавлены эмуляторы QEMU и два скрипта. Entrypoint-скрипты в
