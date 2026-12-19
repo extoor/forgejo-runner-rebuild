@@ -28,7 +28,9 @@ register() { # name, magic, mask
     return 0
   fi
   log "registering $name ($qemu, flags FP)"
-  if ! printf ':%s:M::%s:%s:%s:FP\n' "$name" "$magic" "$mask" "$qemu" >"$dir/register"; then
+  # one write without a newline: the kernel takes the rule and reports fewer bytes than a trailing "\n" would add,
+  # which makes printf fail on the retry of the rest
+  if ! printf ':%s:M::%s:%s:%s:FP' "$name" "$magic" "$mask" "$qemu" >"$dir/register"; then
     log "registering $name failed"
     return 1
   fi
