@@ -82,7 +82,12 @@ jobs:
           # quick probe: the scripts are there and executable, the entrypoint runs
           docker run --rm --entrypoint sh dind:scan -c \
             'ls -l /usr/local/bin; head -n 1 /usr/local/bin/binfmt-entrypoint.sh; id'
-          timeout 60 docker run --rm --privileged -e DOCKER_TLS_CERTDIR= dind:scan dockerd --version
+          rc=0
+          timeout 60 docker run --rm --privileged -e DOCKER_TLS_CERTDIR= --entrypoint sh dind:scan \
+            -x /usr/local/bin/binfmt-entrypoint.sh dockerd --version 2>&1 || rc=$?
+          echo "entrypoint probe exit code: $rc"
+          cat /proc/sys/fs/binfmt_misc/qemu-* 2>/dev/null || true
+          test "$rc" = 0
           docker volume create dind-sock >/dev/null
           docker run -d --name dind --privileged -e DOCKER_TLS_CERTDIR= \
             -v dind-sock:/run/dind -v dind-data:/var/lib/docker \
