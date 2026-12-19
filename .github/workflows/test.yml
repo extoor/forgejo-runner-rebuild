@@ -65,6 +65,9 @@ jobs:
           grep -qF "v$VERSION" <<<"$out"
           # the registration runs through the shell with the token in the environment (turingpi role)
           docker run --rm --read-only --cap-drop ALL --entrypoint /bin/sh runner:scan -c 'forgejo-runner register --help >/dev/null'
+          # the runner fetches the actions of `uses:` with git
+          docker run --rm --read-only --cap-drop ALL --entrypoint git runner:scan \
+            ls-remote --exit-code https://code.forgejo.org/forgejo/runner.git "refs/tags/v$VERSION"
 
       - name: dind — socket only, QEMU registered, arm64 container, prune loop
         if: matrix.image == 'dind'

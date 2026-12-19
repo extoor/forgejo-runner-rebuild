@@ -3,6 +3,13 @@
 One entry per image release tag (`## <image> <version>-sec[-r<n>]`, see upstream.env); the newest entry of each image
 must match upstream.env (checked by the checks workflow). Git tags: `<image>-<release tag>`.
 
+## runner 13.3.0-sec-r2
+
+2026-12-19
+
+- git added back (Alpine package): the runner clones the actions of `uses:` with it; without it every job with
+  `uses:` failed (`exec: "git": executable file not found`). The test runs `git ls-remote` in the image.
+
 ## runner 13.3.0-sec
 
 2026-12-19
