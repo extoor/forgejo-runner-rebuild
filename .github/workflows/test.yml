@@ -70,6 +70,19 @@ jobs:
         if: matrix.image == 'dind'
         run: |
           set -euo pipefail
+          diag() {
+            echo "::group::diagnostics"
+            docker ps -a || true
+            docker inspect -f '{{json .State}}' dind || true
+            docker logs dind 2>&1 | tail -n 100 || true
+            ls -l /proc/sys/fs/binfmt_misc || true
+            echo "::endgroup::"
+          }
+          trap diag ERR
+          # quick probe: the scripts are there and executable, the entrypoint runs
+          docker run --rm --entrypoint sh dind:scan -c \
+            'ls -l /usr/local/bin; head -n 1 /usr/local/bin/binfmt-entrypoint.sh; id'
+          timeout 60 docker run --rm --privileged -e DOCKER_TLS_CERTDIR= dind:scan dockerd --version
           docker volume create dind-sock >/dev/null
           docker run -d --name dind --privileged -e DOCKER_TLS_CERTDIR= \
             -v dind-sock:/run/dind -v dind-data:/var/lib/docker \
