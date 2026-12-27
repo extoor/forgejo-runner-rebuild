@@ -1,5 +1,5 @@
 # Forgejo Runner built from the upstream release of upstream.env, so the image has no known HIGH / CRITICAL
-# vulnerability. Differences from upstream (runner/upstream.Dockerfile):
+# vulnerability. Differences from upstream (runner/upstream/Dockerfile):
 #   - built with the current Go (pinned by digest, Dependabot proposes updates), static (CGO off, netgo, osusergo),
 #     trimmed paths, with the Go modules of RUNNER_GO_UPDATES raised above upstream's go.mod;
 #   - Alpine with only CA certificates and git added (all packages upgraded at build time): no bash, no dumb-init.

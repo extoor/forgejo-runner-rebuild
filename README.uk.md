@@ -84,7 +84,7 @@ binfmt_misc — одна таблиця на все ядро: записи (пр
 
 ## Відмінності від upstream
 
-- **runner** (upstream: `runner/upstream.Dockerfile`): зібраний свіжим Go, статично, з Go-модулями з
+- **runner** (upstream: `runner/upstream/Dockerfile`): зібраний свіжим Go, статично, з Go-модулями з
   `RUNNER_GO_UPDATES`; є git (ним ранер клонує actions з `uses:`), немає bash, dumb-init (ранер для завдань у контейнерах;
   використовуйте `init: true`).
 - **dind** (upstream: `dind/upstream/Dockerfile.{cli,dind}`): runc (статичний, без libpathrs) і

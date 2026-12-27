@@ -1,14 +1,12 @@
 # Go and Alpine base images (FROM of runner/ and dind/) and the GitHub Actions; new upstream releases:
-# .github/workflows/upstream.yml
+# .github/workflows/upstream.yml. The copies of the upstream Dockerfiles stay in <image>/upstream/, where Dependabot does
+# not look: their data.forgejo.org images ask for a login and fail the whole update.
 version: 2
 updates:
   - package-ecosystem: docker
     directories: [/runner, /dind]
     schedule:
       interval: weekly
-    # copies of the upstream Dockerfiles, kept to compare with: not built, and their data.forgejo.org images ask
-    # Dependabot for a login, which fails the whole update
-    exclude-paths: [upstream.Dockerfile, 'upstream/**']
   - package-ecosystem: github-actions
     directory: /
     schedule:

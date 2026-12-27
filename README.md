@@ -84,7 +84,7 @@ host's packages) does not work in containers and is reported in the log.
 
 ## Differences from upstream
 
-- **runner** (upstream: `runner/upstream.Dockerfile`): built with the current Go, static, with the Go modules of
+- **runner** (upstream: `runner/upstream/Dockerfile`): built with the current Go, static, with the Go modules of
   `RUNNER_GO_UPDATES`; git (the runner clones the actions of `uses:` with it), no bash, dumb-init (the runner is
   meant for container jobs; use `init: true`).
 - **dind** (upstream: `dind/upstream/Dockerfile.{cli,dind}`): runc (static, without libpathrs) and

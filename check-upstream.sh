@@ -25,7 +25,7 @@ runner=$(get 'https://code.forgejo.org/api/v1/repos/forgejo/runner/releases?limi
   sort -V | tail -n 1)
 echo "runner: built $RUNNER_VERSION, upstream $runner"
 if newer "$RUNNER_VERSION" "$runner"; then
-  note "Forgejo Runner $runner is out: read its notes, set RUNNER_VERSION, RUNNER_COMMIT (git ls-remote https://code.forgejo.org/forgejo/runner.git refs/tags/v$runner), RUNNER_REVISION=1, compare runner/upstream.Dockerfile with its Dockerfile"
+  note "Forgejo Runner $runner is out: read its notes, set RUNNER_VERSION, RUNNER_COMMIT (git ls-remote https://code.forgejo.org/forgejo/runner.git refs/tags/v$runner), RUNNER_REVISION=1, compare runner/upstream/Dockerfile with its Dockerfile"
 fi
 
 # Docker Engine: the newest docker-v* release of moby
