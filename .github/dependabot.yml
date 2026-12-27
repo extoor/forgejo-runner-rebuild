@@ -6,6 +6,9 @@ updates:
     directories: [/runner, /dind]
     schedule:
       interval: weekly
+    # copies of the upstream Dockerfiles, kept to compare with: not built, and their data.forgejo.org images ask
+    # Dependabot for a login, which fails the whole update
+    exclude-paths: [upstream.Dockerfile, 'upstream/**']
   - package-ecosystem: github-actions
     directory: /
     schedule:
