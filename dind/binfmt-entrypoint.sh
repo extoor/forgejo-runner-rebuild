@@ -27,14 +27,22 @@ register() { # name, magic, mask
     fi
     return 0
   fi
-  printf ':%s:M::%s:%s:%s:FP\n' "$name" "$magic" "$mask" "$qemu" >"$dir/register"
-  log "$name registered ($qemu, flags FP)"
+  log "registering $name ($qemu, flags FP)"
+  # one write without a newline: the kernel takes the rule and reports fewer bytes than a trailing "\n" would add,
+  # which makes printf fail on the retry of the rest
+  if ! printf ':%s:M::%s:%s:%s:FP' "$name" "$magic" "$mask" "$qemu" >"$dir/register"; then
+    log "registering $name failed"
+    return 1
+  fi
+  log "$name registered"
 }
 
 if [ "${BINFMT:-on}" = off ]; then
   log "BINFMT=off: not registering"
 else
+  log "start ($(uname -m))"
   if [ ! -e "$dir/register" ]; then
+    log "mounting binfmt_misc"
     mount -t binfmt_misc binfmt_misc "$dir"
   fi
   # the native architecture needs no emulator

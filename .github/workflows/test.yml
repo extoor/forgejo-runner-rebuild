@@ -65,11 +65,32 @@ jobs:
           grep -qF "v$VERSION" <<<"$out"
           # the registration runs through the shell with the token in the environment (turingpi role)
           docker run --rm --read-only --cap-drop ALL --entrypoint /bin/sh runner:scan -c 'forgejo-runner register --help >/dev/null'
+          # the runner fetches the actions of `uses:` with git
+          docker run --rm --read-only --cap-drop ALL --entrypoint git runner:scan \
+            ls-remote --exit-code https://code.forgejo.org/forgejo/runner.git "refs/tags/v$VERSION"
 
       - name: dind — socket only, QEMU registered, arm64 container, prune loop
         if: matrix.image == 'dind'
         run: |
           set -euo pipefail
+          diag() {
+            echo "::group::diagnostics"
+            docker ps -a || true
+            docker inspect -f '{{json .State}}' dind || true
+            docker logs dind 2>&1 | tail -n 100 || true
+            ls -l /proc/sys/fs/binfmt_misc || true
+            echo "::endgroup::"
+          }
+          trap diag ERR
+          # quick probe: the scripts are there and executable, the entrypoint runs
+          docker run --rm --entrypoint sh dind:scan -c \
+            'ls -l /usr/local/bin; head -n 1 /usr/local/bin/binfmt-entrypoint.sh; id'
+          rc=0
+          timeout 60 docker run --rm --privileged -e DOCKER_TLS_CERTDIR= --entrypoint sh dind:scan \
+            -x /usr/local/bin/binfmt-entrypoint.sh dockerd --version 2>&1 || rc=$?
+          echo "entrypoint probe exit code: $rc"
+          cat /proc/sys/fs/binfmt_misc/qemu-* 2>/dev/null || true
+          test "$rc" = 0
           docker volume create dind-sock >/dev/null
           docker run -d --name dind --privileged -e DOCKER_TLS_CERTDIR= \
             -v dind-sock:/run/dind -v dind-data:/var/lib/docker \
